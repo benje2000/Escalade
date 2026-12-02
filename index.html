@@ -83,7 +83,8 @@ input{font:16px 'JetBrains Mono',monospace;background:#0a0c0e;color:var(--ink);b
 const $=id=>document.getElementById(id);
 const logEl=$('log');
 let dev=null,rxChar=null,txChar=null,buf='',waiter=null,busy=Promise.resolve();
-const SERVICES=[0xfff0,0xffe0,0x18f0,'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const U=h=>'0000'+h+'-0000-1000-8000-00805f9b34fb';
+const SERVICES=[U('fff0'),U('ffe0'),U('18f0'),'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
 function log(t,c='sys'){const d=document.createElement('div');d.className=c;d.textContent=t;logEl.appendChild(d);logEl.scrollTop=logEl.scrollHeight}
 function node(i,s){const n=$('n'+i);n.classList.remove('on','bad');if(s)n.classList.add(s)}
 function status(t){$('status').textContent=t}
@@ -135,7 +136,12 @@ $('connect').onclick=async()=>{
   node(0,'on');
   try{
     status('Gerät auswählen …');
-    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+    try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES})}
+    catch(e1){
+      if(e1&&e1.name==='NotFoundError'&&/cancel/i.test(e1.message))throw e1;
+      log('Auswahl ohne Filter fehlgeschlagen ('+e1.message+'), versuche mit Namensfilter …','sys');
+      dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'VEEPEAK'},{namePrefix:'Veepeak'},{namePrefix:'OBD'},{namePrefix:'IOS'},{services:[SERVICES[0]]},{services:[SERVICES[1]]}],optionalServices:SERVICES});
+    }
     dev.addEventListener('gattserverdisconnected',()=>{txChar=null;[1,2,3].forEach(i=>node(i));status('Verbindung getrennt.');log('Verbindung getrennt.','er');setBtns(false)});
     status('Verbinde mit '+(dev.name||'Gerät')+' …');
     const gatt=await dev.gatt.connect();
