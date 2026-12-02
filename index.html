@@ -41,6 +41,20 @@ input{font:16px 'JetBrains Mono',monospace;background:#0a0c0e;color:var(--ink);b
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .row button{flex:1}
 #status{font-size:14px;color:var(--mute);margin:10px 0 0}
+.chk{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:0 0 10px}
+.chk input{width:22px;height:22px;flex:none;margin-top:2px}
+#cpids{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#cpids button{font-family:'JetBrains Mono',monospace;font-size:14px;min-height:40px}
+#cpids button.sel{border-color:var(--ok);color:var(--ok)}
+#stepinfo{font-size:15px;margin:12px 0 0}
+#count{font:800 40px/1 Manrope,sans-serif;color:var(--ok);margin:8px 0}
+#ask input{width:100%;text-transform:none;font-family:Manrope,sans-serif;margin-top:6px}
+.scroll{overflow-x:auto;margin-top:12px}
+#res{width:100%;border-collapse:collapse;font-size:13px}
+#res th,#res td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+#res td.o{white-space:normal}
+#res tr.hit td{color:var(--ok)}
+#stop{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--err);border-color:var(--err);color:#fff;font-size:18px;padding:12px 22px;border-radius:40px;box-shadow:0 4px 16px rgba(0,0,0,.5);z-index:10}
 </style>
 </head><body>
 
@@ -67,12 +81,34 @@ input{font:16px 'JetBrains Mono',monospace;background:#0a0c0e;color:var(--ink);b
         <p class="note">Alle Tests hier lesen nur Daten aus, sie schalten nichts.</p>
         <p class="note warn">Lichtbefehle kommen erst, wenn wir die richtigen Befehle für dein BCM kennen. Nur im Stand verwenden.</p>
       </div>
+      <div class="panel" id="probe">
+        <h2>BCM vortasten</h2>
+        <label class="chk"><input type="checkbox" id="safe"> Auto steht in P, Motor läuft, niemand an Heckklappe, Türen, Spiegeln oder Wischern.</label>
+        <label class="chk"><input type="checkbox" id="sess"> Vorher Diagnose-Sitzung öffnen (10 03). Nur anhaken, wenn die Suche „Bedingungen nicht erfüllt“ meldet.</label>
+        <div class="row"><button id="scan1">1 · Kanäle 01–3F suchen</button><button id="scan2">Kanäle 40–FF</button></div>
+        <p class="note">Die Suche schaltet nichts: Sie fragt jeden Kanal mit leerer Maske ab.</p>
+        <div id="cpids"></div>
+        <div id="stepbox" hidden>
+          <p id="stepinfo"></p>
+          <div class="row"><button id="mode">Modus: Einzelbit</button><button id="go">2 · Nächsten Test senden</button></div>
+          <div id="count" hidden></div>
+          <div id="ask" hidden>
+            <p class="note" style="margin-top:4px">Was ist passiert? Kurz beschreiben, dann speichern.</p>
+            <input id="obs" placeholder="z. B. Abblendlicht links an" autocomplete="off">
+            <div class="row"><button id="nothing">Nichts passiert</button><button id="save">Speichern</button><button id="again">Wiederholen</button></div>
+          </div>
+        </div>
+        <div class="scroll"><table id="res"><thead><tr><th>Kanal</th><th>Daten</th><th>Antwort</th><th>Beobachtung</th></tr></thead><tbody></tbody></table></div>
+        <div class="row"><button id="copyres">Ergebnisse kopieren</button><button id="clrres">Ergebnisse leeren</button></div>
+      </div>
+
     </div>
 
     <div class="panel">
       <h2>Terminal</h2>
       <div id="log"></div>
       <form id="f"><input id="cmd" placeholder="z. B. ATI oder 0100" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Senden</button></form>
+      <div class="row"><button id="mon" disabled>Mitschnitt BCM starten</button></div>
       <div class="row"><button id="copy">Log kopieren</button><button id="clear">Log leeren</button></div>
     </div>
   </div>
@@ -93,7 +129,7 @@ const QUICK=[
  {t:'1 · Adapter prüfen',c:['ATZ','ATE0','ATL0','ATS1','ATH1','ATI','AT@1','ATRV'],ok:r=>/ELM|OBD|V/i.test(r),n:1},
  {t:'2 · Protokoll CAN 500k',c:['ATSP6','ATSH7DF','0100'],ok:r=>/41\s?00/.test(r),n:2},
  {t:'3 · Fahrgestellnummer',c:['ATSH7DF','0902'],ok:r=>/49\s?02/.test(r),n:2},
- {t:'4 · BCM erreichbar?',c:['ATSH241','ATCRA641','3E00','1A90','ATCRA','ATSH7DF'],ok:r=>/7E|5A|641/.test(r),n:3},
+ {t:'4 · BCM erreichbar?',c:['ATSH241','ATCRA641','3E','1A90','ATAR','ATSH7DF'],ok:r=>/7E|5A|641/.test(r),n:3},
 ];
 $('quick').innerHTML=QUICK.map((q,i)=>`<button data-i="${i}" disabled>${q.t}<small>${q.c.slice(0,3).join(' ')}${q.c.length>3?' …':''}</small></button>`).join('');
 $('quick').addEventListener('click',async e=>{
@@ -104,8 +140,14 @@ $('quick').addEventListener('click',async e=>{
   log(good?'✓ '+q.t+' erfolgreich':'✗ '+q.t+': keine passende Antwort',good?'sys':'er');
 });
 
+let monitoring=false,monBuf='',monCount=0;
 function onData(e){
-  const s=new TextDecoder().decode(e.target.value);buf+=s;
+  const s=new TextDecoder().decode(e.target.value);
+  if(monitoring){monBuf+=s;const parts=monBuf.split(/\r+/);monBuf=parts.pop();
+    for(const l of parts){const t=l.replace('>','').trim();if(t){monCount++;log(t,/^241/.test(t)?'tx':'rx')}}
+    if(s.includes('>')){monitoring=false;log('Mitschnitt beendet ('+monCount+' Nachrichten).','sys');$('mon').textContent='Mitschnitt BCM starten'}
+    return}
+  buf+=s;
   if(buf.includes('>')){const r=buf.replace(/>/g,'').replace(/\r+/g,'\n').trim();buf='';if(waiter){waiter(r);waiter=null}}
 }
 async function writeRaw(str){
@@ -116,13 +158,13 @@ async function writeRaw(str){
     else await txChar.writeValue(chunk);
   }
 }
-function send(cmd){
+function send(cmd,quiet){
   cmd=cmd.trim().toUpperCase();
   const job=busy.then(()=>new Promise(async res=>{
     if(!txChar){log('Nicht verbunden.','er');return res('')}
-    log('> '+cmd,'tx');buf='';
+    if(!quiet)log('> '+cmd,'tx');buf='';
     const to=setTimeout(()=>{waiter=null;log('(keine Antwort nach 6 s)','er');res('')},6000);
-    waiter=r=>{clearTimeout(to);log(r||'(leer)','rx');res(r)};
+    waiter=r=>{clearTimeout(to);if(!quiet)log(r||'(leer)','rx');res(r)};
     try{await writeRaw(cmd+'\r')}catch(err){clearTimeout(to);waiter=null;log('Senden fehlgeschlagen: '+err.message,'er');res('')}
   }));
   busy=job.catch(()=>{});return job;
@@ -162,11 +204,125 @@ $('connect').onclick=async()=>{
     status('Verbunden mit '+(dev.name||'Adapter')+'. Jetzt Test 1 bis 4 nacheinander drücken.');
   }catch(err){node(1,'bad');status('Fehler: '+err.message);log('Fehler: '+err.message,'er')}
 };
-function setBtns(on){document.querySelectorAll('#quick button').forEach(b=>b.disabled=!on)}
+function setBtns(on){document.querySelectorAll('#quick button,#mon').forEach(b=>b.disabled=!on)}
+$('mon').onclick=async()=>{
+  if(monitoring){try{await writeRaw('\r')}catch(_){}return}
+  for(const c of ['ATSP6','ATH1','ATS1','ATCAF0','ATCF241','ATCM3FF'])await send(c);
+  await busy;monitoring=true;monBuf='';monCount=0;$('mon').textContent='Mitschnitt stoppen';
+  log('Mitschnitt läuft: zeigt nur Nachrichten an das BCM (241, blau) und seine Antworten (641).','sys');
+  try{await writeRaw('ATMA\r')}catch(err){monitoring=false;log('Fehler: '+err.message,'er')}
+};
 
 $('f').addEventListener('submit',e=>{e.preventDefault();const v=$('cmd').value;if(v.trim()){send(v);$('cmd').value=''}});
 $('clear').onclick=()=>{logEl.innerHTML=''};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.innerText);status('Log kopiert. Füge ihn im Chat ein.')}catch(_){status('Kopieren nicht möglich. Bitte Log markieren und kopieren.')}};
+const NRC={'11':'Dienst nicht unterstützt','12':'Unterfunktion nicht unterstützt','13':'falsche Länge','22':'Bedingungen nicht erfüllt','31':'Kanal nicht vorhanden','33':'gesperrt (Sicherheitszugang)','78':'bitte warten','7E':'nicht in dieser Sitzung','7F':'nicht in dieser Sitzung'};
+const hx=n=>n.toString(16).toUpperCase().padStart(2,'0');
+const P={stop:false,tp:null,busy:false,cpids:[],cur:null,mode:'single',k:0,last:null};
+let results=[];
+try{results=JSON.parse(localStorage.getItem('bcmResults')||'[]')}catch(_){results=[]}
+const stopBtn=document.createElement('button');stopBtn.id='stop';stopBtn.textContent='STOPP';stopBtn.hidden=true;document.body.appendChild(stopBtn);
+function lastResp(r){
+  const lines=(r||'').split('\n').map(l=>l.trim()).filter(l=>/^641\b/.test(l));
+  if(!lines.length)return null;
+  const b=lines[lines.length-1].split(/\s+/).slice(1);return b.slice(1);
+}
+function describe(b){
+  if(!b)return 'keine Antwort';
+  if(b[0]==='EE')return 'OK';
+  if(b[0]==='7F')return 'abgelehnt: '+(NRC[b[2]]||b[2]);
+  return b.join(' ');
+}
+function okToGo(){
+  if(!txChar){status('Erst mit dem Adapter verbinden.');return false}
+  if(!$('safe').checked){status('Bitte zuerst die Sicherheits-Checkbox bestätigen.');return false}
+  if(monitoring){status('Erst den Mitschnitt stoppen.');return false}
+  return true;
+}
+async function bcmSetup(){for(const c of ['ATSP6','ATH1','ATS1','ATCAF1','ATAR','ATSH241','ATCRA641'])await send(c,true)}
+function tpStart(){tpStop();P.tp=setInterval(()=>send('3E',true),1500)}
+function tpStop(){if(P.tp){clearInterval(P.tp);P.tp=null}}
+async function release(){tpStop();await send('20',true)}
+stopBtn.onclick=async()=>{P.stop=true;tpStop();log('STOPP gedrückt: Steuerung wird an das BCM zurückgegeben.','er');await send('20');$('count').hidden=true;P.busy=false;status('Gestoppt. Alles an das BCM zurückgegeben.')};
+
+async function scan(from,to){
+  if(!okToGo()||P.busy)return;
+  P.busy=true;P.stop=false;stopBtn.hidden=false;
+  await bcmSetup();
+  if($('sess').checked)log('Sitzung 10 03: '+describe(lastResp(await send('1003'))),'sys');
+  log('Suche Kanäle '+hx(from)+'–'+hx(to)+' mit leerer Maske …','sys');
+  let n=0;
+  for(let c=from;c<=to&&!P.stop;c++){
+    const h=hx(c);let res=null;
+    for(const len of [5,4,3,2,1,0]){
+      const b=lastResp(await send('AE'+h+'00'.repeat(len),true));
+      if(b&&b[0]==='EE'){res={cpid:h,len};break}
+      if(b&&b[0]==='7F'&&(b[2]==='12'||b[2]==='13'))continue;
+      if(b&&b[0]==='7F'&&b[2]!=='31'&&c===from)log('Kanal '+h+': '+describe(b),'er');
+      break;
+    }
+    if(res){n++;if(!P.cpids.some(x=>x.cpid===h))P.cpids.push(res);log('✓ Kanal '+h+' vorhanden ('+res.len+' Datenbytes)','sys');await send('20',true)}
+    if(c%16===0)status('Suche … Kanal '+h);
+  }
+  await release();
+  log('Suche fertig: '+n+' Kanäle gefunden.','sys');
+  status(n?'Gefunden: '+n+' Kanäle. Tippe einen Kanal an, dann „Nächsten Test senden“.':'Keine Kanäle gefunden. Log kopieren und an Claude schicken.');
+  renderCpids();P.busy=false;stopBtn.hidden=true;
+}
+function renderCpids(){
+  $('cpids').innerHTML=P.cpids.map((c,i)=>`<button data-i="${i}" class="${P.cur===c?'sel':''}">${c.cpid} · ${c.len} B</button>`).join('');
+}
+$('cpids').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;P.cur=P.cpids[b.dataset.i];P.k=0;renderCpids();$('stepbox').hidden=false;$('ask').hidden=true;info()});
+function patterns(){
+  const n=P.cur.len,list=[];
+  if(P.mode==='single'){for(let k=0;k<8*n;k++){const a=Array(n).fill(0);a[k>>3]=0x80>>(k&7);list.push(a)}}
+  else{const h=Math.floor(n/2);for(let k=0;k<8*h;k++){const a=Array(n).fill(0);a[k>>3]=0x80>>(k&7);a[(k>>3)+h]=0x80>>(k&7);list.push(a)}}
+  return list;
+}
+function info(){
+  const L=patterns();
+  $('stepinfo').textContent=L.length?`Kanal ${P.cur.cpid}: Test ${Math.min(P.k+1,L.length)} von ${L.length}`+(P.k<L.length?' · Daten '+L[P.k].map(hx).join(' '):' · fertig'):`Kanal ${P.cur.cpid} hat keine Datenbytes für diesen Modus.`;
+}
+$('mode').onclick=()=>{if(!P.cur)return;P.mode=P.mode==='single'?'pair':'single';$('mode').textContent=P.mode==='single'?'Modus: Einzelbit':'Modus: Maske + Wert';P.k=0;info()};
+async function runStep(){
+  if(!okToGo()||P.busy||!P.cur)return;
+  const L=patterns();if(P.k>=L.length){status('Alle Tests für diesen Kanal erledigt.');return}
+  P.busy=true;P.stop=false;stopBtn.hidden=false;$('ask').hidden=true;
+  await bcmSetup();
+  if($('sess').checked)await send('1003',true);
+  const data=L[P.k].map(hx).join(''),cmd='AE'+P.cur.cpid+data;
+  const b=lastResp(await send(cmd));const d=describe(b);
+  P.last={cpid:P.cur.cpid,data:L[P.k].map(hx).join(' '),resp:d};
+  if(b&&b[0]==='EE'){
+    tpStart();$('count').hidden=false;
+    for(let s=3;s>0&&!P.stop;s--){$('count').textContent=s+' s – hinschauen!';await new Promise(r=>setTimeout(r,1000))}
+    $('count').hidden=true;
+  }
+  await release();
+  P.busy=false;stopBtn.hidden=true;
+  if(P.stop)return;
+  $('ask').hidden=false;$('obs').value='';$('obs').focus();
+  status('Antwort: '+d+'. Was ist passiert?');
+}
+function record(obs){
+  if(!P.last)return;
+  results.push({...P.last,obs});
+  try{localStorage.setItem('bcmResults',JSON.stringify(results))}catch(_){}
+  P.k++;P.last=null;$('ask').hidden=true;renderRes();info();
+}
+function renderRes(){
+  $('res').querySelector('tbody').innerHTML=results.map(r=>{const e=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+    return `<tr class="${r.obs&&r.obs!=='nichts'?'hit':''}"><td>${e(r.cpid)}</td><td>${e(r.data)}</td><td>${e(r.resp)}</td><td class="o">${e(r.obs)}</td></tr>`}).join('');
+}
+$('scan1').onclick=()=>scan(0x01,0x3F);
+$('scan2').onclick=()=>scan(0x40,0xFF);
+$('go').onclick=runStep;
+$('nothing').onclick=()=>record('nichts');
+$('save').onclick=()=>record($('obs').value.trim()||'etwas');
+$('again').onclick=()=>{P.last=null;$('ask').hidden=true;runStep()};
+$('copyres').onclick=async()=>{const t='Kanäle: '+P.cpids.map(c=>c.cpid+'/'+c.len).join(', ')+'\n'+results.map(r=>[r.cpid,r.data,r.resp,r.obs].join(' | ')).join('\n');try{await navigator.clipboard.writeText(t);status('Ergebnisse kopiert.')}catch(_){status('Kopieren nicht möglich.')}};
+$('clrres').onclick=()=>{results=[];try{localStorage.removeItem('bcmResults')}catch(_){}renderRes()};
+renderRes();
 log('Bereit. 1) Adapter einstecken, Zündung an. 2) „Mit Adapter verbinden“. 3) Tests 1–4.');
 if(!navigator.bluetooth)log('Hinweis: Dieser Browser hat kein Web Bluetooth. Auf dem iPhone in „Bluefy“ öffnen.','er');
 }
