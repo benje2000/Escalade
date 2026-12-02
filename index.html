@@ -1,0 +1,168 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Escalade OBD Terminal</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, used in a parked car at night
+   IDEA a workshop scan tool: status, quick tests, raw terminal
+   PICTURE the live connection chain phone → adapter → car → BCM, lighting up step by step
+   COLOUR charcoal ground, cool white ink, signal green for ok, tail-light red for errors
+   TYPE Manrope + JetBrains Mono for the log
+   LAYOUT laptop: chain + quick tests left, terminal right; phone: chain, buttons, terminal */
+:root{color-scheme:dark;--bg:#0f1114;--panel:#171a1f;--line:#2a2f37;--ink:#eef1f4;--mute:#9aa3ae;--ok:#3ddc84;--err:#ff4d4d;--acc:#5aa9ff}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:20px 32px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px));max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0 0 4px;font-weight:800}
+.sub{color:var(--mute);margin:0 0 18px;font-size:15px}
+.grid{display:grid;gap:16px}
+@media(min-width:900px){.grid{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+h2{font-size:17px;margin:0 0 10px;font-weight:700}
+.chain{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:14px}
+.node{border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center;font-size:13px;color:var(--mute);transition:.3s}
+.node b{display:block;font-size:15px;color:var(--ink)}
+.node.on{border-color:var(--ok);color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
+.node.bad{border-color:var(--err);color:var(--err)}
+button{font:inherit;font-weight:700;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:#222730;color:var(--ink);cursor:pointer}
+button:hover{background:#2a303b}button:active{transform:translateY(1px)}
+button:disabled{opacity:.4;cursor:default}
+button.main{background:var(--acc);border-color:var(--acc);color:#06101d;width:100%;font-size:17px}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:8px}
+.btns button{text-align:left;font-size:14px}
+.btns small{display:block;font-weight:500;color:var(--mute);font-family:'JetBrains Mono',monospace;font-size:12px}
+.note{font-size:14px;color:var(--mute);margin:12px 0 0}
+.warn{border-left:3px solid var(--err);padding-left:10px}
+#log{background:#0a0c0e;border:1px solid var(--line);border-radius:10px;height:min(52svh,460px);overflow:auto;padding:10px;font:13px/1.45 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#log .tx{color:var(--acc)}#log .rx{color:var(--ink)}#log .sys{color:var(--mute)}#log .er{color:var(--err)}
+form{display:flex;gap:8px;margin-top:10px}
+input{font:16px 'JetBrains Mono',monospace;background:#0a0c0e;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;flex:1;text-transform:uppercase}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.row button{flex:1}
+#status{font-size:14px;color:var(--mute);margin:10px 0 0}
+</style>
+</head><body>
+
+<div class="band">
+  <h1>Escalade OBD Terminal</h1>
+  <p class="sub">Veepeak OBDCheck BLE · Cadillac Escalade ESV 2017 · Schritt 1: Verbindung und Kommunikation testen</p>
+
+  <div class="grid">
+    <div class="grid" style="grid-template-columns:minmax(0,1fr);align-content:start">
+      <div class="panel">
+        <div class="chain">
+          <div class="node" id="n0"><b>iPhone</b>Browser</div>
+          <div class="node" id="n1"><b>Adapter</b>Bluetooth</div>
+          <div class="node" id="n2"><b>Auto</b>OBD / CAN</div>
+          <div class="node" id="n3"><b>BCM</b>Licht</div>
+        </div>
+        <button class="main" id="connect">Mit Adapter verbinden</button>
+        <p id="status">Nicht verbunden. Zündung an, Motor aus.</p>
+      </div>
+
+      <div class="panel">
+        <h2>Tests der Reihe nach</h2>
+        <div class="btns" id="quick"></div>
+        <p class="note">Alle Tests hier lesen nur Daten aus, sie schalten nichts.</p>
+        <p class="note warn">Lichtbefehle kommen erst, wenn wir die richtigen Befehle für dein BCM kennen. Nur im Stand verwenden.</p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Terminal</h2>
+      <div id="log"></div>
+      <form id="f"><input id="cmd" placeholder="z. B. ATI oder 0100" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Senden</button></form>
+      <div class="row"><button id="copy">Log kopieren</button><button id="clear">Log leeren</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const logEl=$('log');
+let dev=null,rxChar=null,txChar=null,buf='',waiter=null,busy=Promise.resolve();
+const SERVICES=[0xfff0,0xffe0,0x18f0,'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+function log(t,c='sys'){const d=document.createElement('div');d.className=c;d.textContent=t;logEl.appendChild(d);logEl.scrollTop=logEl.scrollHeight}
+function node(i,s){const n=$('n'+i);n.classList.remove('on','bad');if(s)n.classList.add(s)}
+function status(t){$('status').textContent=t}
+
+const QUICK=[
+ {t:'1 · Adapter prüfen',c:['ATZ','ATE0','ATL0','ATS1','ATH1','ATI','AT@1','ATRV'],ok:r=>/ELM|OBD|V/i.test(r),n:1},
+ {t:'2 · Protokoll CAN 500k',c:['ATSP6','ATSH7DF','0100'],ok:r=>/41\s?00/.test(r),n:2},
+ {t:'3 · Fahrgestellnummer',c:['ATSH7DF','0902'],ok:r=>/49\s?02/.test(r),n:2},
+ {t:'4 · BCM erreichbar?',c:['ATSH241','ATCRA641','3E00','1A90','ATCRA','ATSH7DF'],ok:r=>/7E|5A|641/.test(r),n:3},
+];
+$('quick').innerHTML=QUICK.map((q,i)=>`<button data-i="${i}" disabled>${q.t}<small>${q.c.slice(0,3).join(' ')}${q.c.length>3?' …':''}</small></button>`).join('');
+$('quick').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const q=QUICK[b.dataset.i];let all='';
+  for(const c of q.c){all+=await send(c)+'\n'}
+  const good=q.ok(all);node(q.n,good?'on':'bad');
+  log(good?'✓ '+q.t+' erfolgreich':'✗ '+q.t+': keine passende Antwort',good?'sys':'er');
+});
+
+function onData(e){
+  const s=new TextDecoder().decode(e.target.value);buf+=s;
+  if(buf.includes('>')){const r=buf.replace(/>/g,'').replace(/\r+/g,'\n').trim();buf='';if(waiter){waiter(r);waiter=null}}
+}
+async function writeRaw(str){
+  const data=new TextEncoder().encode(str);
+  for(let i=0;i<data.length;i+=20){
+    const chunk=data.slice(i,i+20);
+    if(txChar.properties.writeWithoutResponse)await txChar.writeValueWithoutResponse(chunk);
+    else await txChar.writeValue(chunk);
+  }
+}
+function send(cmd){
+  cmd=cmd.trim().toUpperCase();
+  const job=busy.then(()=>new Promise(async res=>{
+    if(!txChar){log('Nicht verbunden.','er');return res('')}
+    log('> '+cmd,'tx');buf='';
+    const to=setTimeout(()=>{waiter=null;log('(keine Antwort nach 6 s)','er');res('')},6000);
+    waiter=r=>{clearTimeout(to);log(r||'(leer)','rx');res(r)};
+    try{await writeRaw(cmd+'\r')}catch(err){clearTimeout(to);waiter=null;log('Senden fehlgeschlagen: '+err.message,'er');res('')}
+  }));
+  busy=job.catch(()=>{});return job;
+}
+
+$('connect').onclick=async()=>{
+  if(!navigator.bluetooth){
+    node(0,'bad');status('Dieser Browser kann kein Bluetooth. Auf dem iPhone die App „Bluefy“ verwenden.');
+    log('navigator.bluetooth fehlt: kein Web Bluetooth in diesem Browser bzw. in diesem eingebetteten Fenster.','er');return;
+  }
+  node(0,'on');
+  try{
+    status('Gerät auswählen …');
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+    dev.addEventListener('gattserverdisconnected',()=>{txChar=null;[1,2,3].forEach(i=>node(i));status('Verbindung getrennt.');log('Verbindung getrennt.','er');setBtns(false)});
+    status('Verbinde mit '+(dev.name||'Gerät')+' …');
+    const gatt=await dev.gatt.connect();
+    let svcs=[];for(const u of SERVICES){try{svcs.push(await gatt.getPrimaryService(u))}catch(_){}}
+    for(const s of svcs){
+      for(const c of await s.getCharacteristics()){
+        const p=c.properties;
+        if(!rxChar&&(p.notify||p.indicate))rxChar=c;
+        if(!txChar&&(p.write||p.writeWithoutResponse))txChar=c;
+      }
+      if(rxChar&&txChar){log('Dienst '+s.uuid,'sys');break}
+    }
+    if(!rxChar||!txChar)throw new Error('Keine passende Schreib/Lese-Schnittstelle gefunden.');
+    log('Lesen: '+rxChar.uuid+'\nSchreiben: '+txChar.uuid,'sys');
+    rxChar.addEventListener('characteristicvaluechanged',onData);
+    await rxChar.startNotifications();
+    node(1,'on');setBtns(true);
+    status('Verbunden mit '+(dev.name||'Adapter')+'. Jetzt Test 1 bis 4 nacheinander drücken.');
+  }catch(err){node(1,'bad');status('Fehler: '+err.message);log('Fehler: '+err.message,'er')}
+};
+function setBtns(on){document.querySelectorAll('#quick button').forEach(b=>b.disabled=!on)}
+
+$('f').addEventListener('submit',e=>{e.preventDefault();const v=$('cmd').value;if(v.trim()){send(v);$('cmd').value=''}});
+$('clear').onclick=()=>{logEl.innerHTML=''};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.innerText);status('Log kopiert. Füge ihn im Chat ein.')}catch(_){status('Kopieren nicht möglich. Bitte Log markieren und kopieren.')}};
+log('Bereit. 1) Adapter einstecken, Zündung an. 2) „Mit Adapter verbinden“. 3) Tests 1–4.');
+if(!navigator.bluetooth)log('Hinweis: Dieser Browser hat kein Web Bluetooth. Auf dem iPhone in „Bluefy“ öffnen.','er');
+}
+</script>
+</body></html>
