@@ -277,7 +277,9 @@ function renderCpids(){
 $('cpids').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;P.cur=P.cpids[b.dataset.i];if(P.mode==='channel')P.mode='byte';P.k=0;renderCpids();$('stepbox').hidden=false;$('ask').hidden=true;info()});
 const MODES={channel:'Modus: Schnelldurchlauf (alle Kanäle, alles an)',byte:'Modus: Byteweise (gewählter Kanal)',single:'Modus: Einzelbit (gewählter Kanal)',pair:'Modus: Maske + Wert (gewählter Kanal)'};
 const ORDER=['channel','byte','single','pair'];
-function patterns(){
+function patterns(){const done=new Set(results.map(r=>r.cpid+'|'+r.data));return rawPatterns().filter(t=>!done.has(t.cpid+'|'+t.data.map(hx).join(' ')))}
+function tested(){return results.length}
+function rawPatterns(){
   const list=[];
   if(P.mode==='channel'){for(const c of P.cpids)list.push({cpid:c.cpid,data:Array(c.len).fill(255)});return list}
   if(!P.cur)return list;
@@ -290,7 +292,7 @@ function patterns(){
 function info(){
   const L=patterns();$('mode').textContent=MODES[P.mode];
   if(!L.length){$('stepinfo').textContent=P.mode==='channel'?'Erst Kanäle suchen.':'Erst oben einen Kanal antippen.';return}
-  $('stepinfo').textContent=P.k<L.length?`Test ${P.k+1} von ${L.length} · Kanal ${L[P.k].cpid} · Daten ${L[P.k].data.map(hx).join(' ')}`:'Alle Tests in diesem Modus erledigt.';
+  $('stepinfo').textContent=P.k<L.length?`Noch ${L.length-P.k} offen (bereits getestet: ${tested()}) · Kanal ${L[P.k].cpid} · Daten ${L[P.k].data.map(hx).join(' ')}`:'Alle Tests in diesem Modus erledigt.';
 }
 $('mode').onclick=()=>{P.mode=ORDER[(ORDER.indexOf(P.mode)+1)%ORDER.length];P.k=0;info()};
 async function runStep(){
@@ -317,7 +319,7 @@ function record(obs){
   if(!P.last)return;
   results.push({...P.last,obs});
   try{localStorage.setItem('bcmResults',JSON.stringify(results))}catch(_){}
-  P.k++;P.last=null;$('ask').hidden=true;renderRes();info();
+  P.last=null;$('ask').hidden=true;renderRes();info();
 }
 function renderRes(){
   $('res').querySelector('tbody').innerHTML=results.map(r=>{const e=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
