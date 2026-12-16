@@ -55,6 +55,18 @@ input{font:16px 'JetBrains Mono',monospace;background:#0a0c0e;color:var(--ink);b
 #res td.o{white-space:normal}
 #res tr.hit td{color:var(--ok)}
 #stop{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--err);border-color:var(--err);color:#fff;font-size:18px;padding:12px 22px;border-radius:40px;box-shadow:0 4px 16px rgba(0,0,0,.5);z-index:10}
+.car{position:relative;display:grid;grid-template-columns:1fr minmax(90px,130px) 1fr;grid-template-rows:1fr 1fr;gap:8px 10px;align-items:center;margin:4px 0 14px}
+.car svg{grid-column:2;grid-row:1/3;width:100%;height:auto}
+.tire{background:#0a0c0e;border:1px solid var(--line);border-radius:10px;padding:8px 10px;text-align:center}
+.tire b{display:block;font:800 clamp(22px,6vw,28px)/1.1 Manrope,sans-serif;font-variant-numeric:tabular-nums}
+.tire span{font-size:13px;color:var(--mute)}
+.tire.low b{color:var(--err)}
+.vals{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:8px}
+.val{background:#0a0c0e;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.val span{display:block;font-size:13px;color:var(--mute)}
+.val b{font:700 20px/1.2 Manrope,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.src{font-size:13px;color:var(--mute);margin:10px 0 0}
+.src a{color:var(--acc)}
 </style>
 </head><body>
 
@@ -81,6 +93,21 @@ input{font:16px 'JetBrains Mono',monospace;background:#0a0c0e;color:var(--ink);b
         <p class="note">Alle Tests hier lesen nur Daten aus, sie schalten nichts.</p>
         <p class="note warn">Lichtbefehle kommen erst, wenn wir die richtigen Befehle für dein BCM kennen. Nur im Stand verwenden.</p>
       </div>
+      <div class="panel" id="data">
+        <h2>Fahrzeugdaten</h2>
+        <div class="car">
+          <div class="tire" id="t-FL"><span>vorn links · bar</span><b>–</b></div>
+          <svg viewBox="0 0 100 200" aria-hidden="true"><rect x="18" y="8" width="64" height="184" rx="22" fill="#222730" stroke="#3a414d" stroke-width="2"/><rect x="26" y="46" width="48" height="34" rx="8" fill="#14171c"/><rect x="26" y="128" width="48" height="40" rx="8" fill="#14171c"/><rect x="8" y="34" width="12" height="30" rx="4" fill="#5aa9ff"/><rect x="80" y="34" width="12" height="30" rx="4" fill="#5aa9ff"/><rect x="8" y="136" width="12" height="30" rx="4" fill="#5aa9ff"/><rect x="80" y="136" width="12" height="30" rx="4" fill="#5aa9ff"/><rect x="28" y="10" width="14" height="5" rx="2" fill="#eef1f4"/><rect x="58" y="10" width="14" height="5" rx="2" fill="#eef1f4"/><rect x="26" y="186" width="16" height="4" rx="2" fill="#ff4d4d"/><rect x="58" y="186" width="16" height="4" rx="2" fill="#ff4d4d"/></svg>
+          <div class="tire" id="t-FR"><span>vorn rechts · bar</span><b>–</b></div>
+          <div class="tire" id="t-RL"><span>hinten links · bar</span><b>–</b></div>
+          <div class="tire" id="t-RR"><span>hinten rechts · bar</span><b>–</b></div>
+        </div>
+        <div class="vals" id="vals"></div>
+        <div class="row"><button id="readData" disabled>Werte lesen</button><button id="autoData" disabled>Automatisch alle 5 s</button></div>
+        <p class="note">Liest nur Messwerte aus, schaltet nichts. Reifendruck kommt von den Radsensoren und ist erst nach kurzer Fahrt aktuell.</p>
+        <p class="src">Befehle aus <a href="https://github.com/OBDb/Cadillac-Escalade">OBDb Cadillac-Escalade</a>, Lizenz CC BY-SA 4.0.</p>
+      </div>
+
       <div class="panel" id="probe">
         <h2>BCM vortasten</h2>
         <label class="chk"><input type="checkbox" id="safe"> Auto steht in P, Motor läuft, niemand an Heckklappe, Türen, Spiegeln oder Wischern.</label>
@@ -204,7 +231,7 @@ $('connect').onclick=async()=>{
     status('Verbunden mit '+(dev.name||'Adapter')+'. Jetzt Test 1 bis 4 nacheinander drücken.');
   }catch(err){node(1,'bad');status('Fehler: '+err.message);log('Fehler: '+err.message,'er')}
 };
-function setBtns(on){document.querySelectorAll('#quick button,#mon').forEach(b=>b.disabled=!on)}
+function setBtns(on){document.querySelectorAll('#quick button,#mon,#readData,#autoData').forEach(b=>b.disabled=!on)}
 $('mon').onclick=async()=>{
   if(monitoring){try{await writeRaw('\r')}catch(_){}return}
   for(const c of ['ATSP6','ATH1','ATS1','ATCAF0','ATCF241','ATCM3FF'])await send(c);
@@ -334,6 +361,54 @@ $('again').onclick=()=>{P.last=null;$('ask').hidden=true;runStep()};
 $('copyres').onclick=async()=>{const t='Kanäle: '+P.cpids.map(c=>c.cpid+'/'+c.len).join(', ')+'\n'+results.map(r=>[r.cpid,r.data,r.resp,r.obs].join(' | ')).join('\n');try{await navigator.clipboard.writeText(t);status('Ergebnisse kopiert.')}catch(_){status('Kopieren nicht möglich.')}};
 $('clrres').onclick=()=>{results=[];try{localStorage.removeItem('bcmResults')}catch(_){}renderRes()};
 renderRes();if(P.cpids.length){renderCpids();$('stepbox').hidden=false;info()}
+const SIG=[
+ {id:'FL',h:'241',r:'641',did:'5005',len:2,f:v=>v/16,tire:1},
+ {id:'FR',h:'241',r:'641',did:'5006',len:2,f:v=>v/16,tire:1},
+ {id:'RR',h:'241',r:'641',did:'5007',len:2,f:v=>v/16,tire:1},
+ {id:'RL',h:'241',r:'641',did:'5008',len:2,f:v=>v/16,tire:1},
+ {id:'eot',n:'Öltemperatur',h:'7E0',r:'7E8',did:'005C',len:1,f:v=>v-40,u:'°C',d:0},
+ {id:'eop',n:'Öldruck',h:'7E0',r:'7E8',did:'2345',len:1,f:v=>v*4/100,u:'bar',d:1},
+ {id:'eol',n:'Öl-Lebensdauer',h:'7E0',r:'7E8',did:'4DC0',len:1,f:v=>v*100/255,u:'%',d:0},
+ {id:'atf',n:'Getriebeöl',h:'7E2',r:'7EA',did:'1940',len:1,f:v=>v-40,u:'°C',d:0},
+ {id:'amb',n:'Außentemperatur',h:'7E0',r:'7E8',did:'232C',len:1,f:v=>v-40,u:'°C',d:0},
+ {id:'volt',n:'Bordspannung',h:'7E0',r:'7E8',did:'0042',len:2,f:v=>v/1000,u:'V',d:1},
+];
+$('vals').innerHTML=SIG.filter(s=>!s.tire).map(s=>`<div class="val" id="v-${s.id}"><span>${s.n}</span><b>–</b></div>`).join('');
+function parse22(r,rx,did){
+  for(const l of (r||'').split('\n')){
+    const b=l.trim().split(/\s+/);if(b[0]!==rx)continue;
+    const p=b.slice(2);if(p[0]==='62'&&p[1]+p[2]===did)return p.slice(3).map(x=>parseInt(x,16));
+  }
+  return null;
+}
+let dataBusy=false,autoTimer=null;
+async function readData(){
+  if(!txChar||dataBusy)return;
+  if(monitoring||P.busy){status('Erst Mitschnitt bzw. Vortasten beenden.');return}
+  dataBusy=true;
+  for(const c of ['ATSP6','ATH1','ATS1','ATCAF1'])await send(c,true);
+  let cur='',ok=0;
+  for(const s of SIG){
+    if(cur!==s.h){await send('ATAR',true);await send('ATSH'+s.h,true);await send('ATCRA'+s.r,true);cur=s.h}
+    const b=parse22(await send('22'+s.did,true),s.r,s.did);
+    let txt='–';
+    if(b&&b.length>=s.len){
+      const raw=s.len===2?b[0]*256+b[1]:b[0];
+      if(!(s.tire&&raw===0xFFFF)){const v=s.f(raw);ok++;
+        if(s.tire){txt=(v/100).toFixed(2).replace('.',',');const el=$('t-'+s.id);el.querySelector('b').textContent=txt;el.classList.toggle('low',v<200)}
+        else{txt=v.toFixed(s.d).replace('.',',')+' '+s.u;$('v-'+s.id).querySelector('b').textContent=txt}}
+    }
+    if(txt==='–'){if(s.tire)$('t-'+s.id).querySelector('b').textContent='–';else $('v-'+s.id).querySelector('b').textContent='–'}
+  }
+  await send('ATAR',true);await send('ATSH7DF',true);
+  log('Fahrzeugdaten gelesen: '+ok+' von '+SIG.length+' Werten.','sys');
+  dataBusy=false;
+}
+$('readData').onclick=readData;
+$('autoData').onclick=()=>{
+  if(autoTimer){clearInterval(autoTimer);autoTimer=null;$('autoData').textContent='Automatisch alle 5 s';return}
+  readData();autoTimer=setInterval(readData,5000);$('autoData').textContent='Automatik stoppen';
+};
 log('Bereit. 1) Adapter einstecken, Zündung an. 2) „Mit Adapter verbinden“. 3) Tests 1–4.');
 if(!navigator.bluetooth)log('Hinweis: Dieser Browser hat kein Web Bluetooth. Auf dem iPhone in „Bluefy“ öffnen.','er');
 }
